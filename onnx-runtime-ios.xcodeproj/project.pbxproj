@@ -314,6 +314,7 @@
 					"\"${PODS_ROOT}/Headers/Public/onnxruntime-c\"/**",
 					"\"${PODS_ROOT}/Headers/Public/onnxruntime-objc\"/**",
 				);
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "This app needs microphone access to detect wake word";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -352,6 +353,7 @@
 					"\"${PODS_ROOT}/Headers/Public/onnxruntime-c\"/**",
 					"\"${PODS_ROOT}/Headers/Public/onnxruntime-objc\"/**",
 				);
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "This app needs microphone access to detect wake word";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
