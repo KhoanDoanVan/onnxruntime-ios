@@ -18,15 +18,21 @@ class WakeWordDetector: ObservableObject {
     @Published var isListening: Bool = false
     
     
-    private let featureExtractor: AudioFeatureExtractor
-    private let wakeWordSession: ORTSession
-    private let threshold: Float
-    private let windowSize: Int = 16 // amount frames for each prediction
+    public let featureExtractor: AudioFeatureExtractor
+    public let wakeWordSession: ORTSession
+    public let threshold: Float
+    
+    // clip size in seconds
+    public let clipSize: Float = 3.0
+    // amount frames for each prediction, calculate from clip_size
+    public let windowSize: Int
+    // embedding dimension
+    public let embeddingDim: Int = 96
     
     
     // Smoothing for predictions
-    private var scoreHistory: [Float] = []
-    private let historySize: Int = 5
+    public var scoreHistory: [Float] = []
+    public let historySize: Int = 5
     
     
     init(
@@ -43,6 +49,13 @@ class WakeWordDetector: ObservableObject {
             melspectrogramModelPath: melspectrogramPath,
             embeddingModelPath: embeddingPath
         )
+        
+        
+        let sampleRate = 16000
+        let melspecFrames = (Int(clipSize * Float(sampleRate)) - 480) / 160 + 1
+        self.windowSize = (melspecFrames - 76) / 8 + 1
+        
+        print("Calculated window size: \(windowSize) frames for \(clipSize)s clips")
         
         
         // Load Wake Word Model
@@ -75,10 +88,14 @@ class WakeWordDetector: ObservableObject {
     func processAudio(_ audioData: [Int16]) throws {
         
         // Process audio through feature extractor
-        _ = try featureExtractor.processAudioChunk(audioData)
+        let chunks = try featureExtractor.processAudioChunk(audioData)
+        
+        print("Chunks: ", chunks)
         
         // Get features and predict
         let features = featureExtractor.getFeatures(numFrames: windowSize)
+        
+        print("Features: ", features)
         
         if features.count >= windowSize {
             let score = try predictWakeWord(features: features)
@@ -94,7 +111,12 @@ class WakeWordDetector: ObservableObject {
         features: [[Float]]
     ) throws -> Float {
         
-        // Flatten features to array [1, frames, embeeding_dim]
+        // Model architecture in training:
+        // nn.Flatten() -> Linear(timesteps*96, 32) -> ... -> Linear(32, 1) -> Sigmoid
+        // Input shape: [batch=1, timesteps, embedding_dim=96]
+        
+        
+        // Flatten features to array [1, frames, 96]
         var flatFeatures: [Float] = []
         for frame in features {
             flatFeatures.append(contentsOf: frame)
@@ -105,7 +127,7 @@ class WakeWordDetector: ObservableObject {
         let shape: [NSNumber] = [
             1,
             NSNumber(value: features.count),
-            NSNumber(value: features[0].count)
+            NSNumber(value: embeddingDim)
         ]
         
         // INPUT TENSOR
@@ -123,16 +145,16 @@ class WakeWordDetector: ObservableObject {
         // Run inference
         let outputs = try wakeWordSession.run(
             withInputs: [
-                "input": inputTensor
+                "onnx::Flatten_0": inputTensor
             ],
             outputNames: [
-                "output"
+                "19"
             ],
             runOptions: nil
         )
         
         
-        guard let outputTensor = outputs["output"],
+        guard let outputTensor = outputs["19"],
               let outputData = try? outputTensor.tensorData() as Data
         else {
             throw NSError(
@@ -185,6 +207,8 @@ class WakeWordDetector: ObservableObject {
             } else if smoothedScore < self.threshold * 0.8 {
                 // Reset detection with hysteresis
                 self.isDetected = false
+            } else {
+                print("smoothedScore: ", smoothedScore)
             }
             
         }

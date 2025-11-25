@@ -23,13 +23,22 @@ struct ContentView: View {
         let melspectrogramPath = Bundle.main.path(forResource: "melspectrogram", ofType: "onnx")!
         let embeddingPath = Bundle.main.path(forResource: "embedding_model", ofType: "onnx")!
         let wakeWordPath = Bundle.main.path(forResource: "turn_on_the_office_lights", ofType: "onnx")!
+        
+        
+        print("melspectrogram: ", melspectrogramPath)
+        print("embedding: ", embeddingPath)
+        print("wakeWord: ", wakeWordPath)
+        
                 
         let detector = try! WakeWordDetector(
             melspectrogramPath: melspectrogramPath,
             embeddingPath: embeddingPath,
             wakeWordPath: wakeWordPath,
-            threshold: 0.5
+            threshold: 0.9999
         )
+        
+        
+        print("detector: ",detector)
         
         
         _wakeWordDetector = StateObject(wrappedValue: detector)
@@ -38,13 +47,76 @@ struct ContentView: View {
     
     
     var body: some View {
-        VStack {
-            Image(systemName: "globe")
-                .imageScale(.large)
-                .foregroundStyle(.tint)
-            Text("Hello, world!")
+        NavigationView {
+            VStack(spacing: 30) {
+                // Status indicator
+                StatusIndicatorView(
+                    isListening: audioRecorder.isRecording,
+                    isDetected: wakeWordDetector.isDetected,
+                    score: wakeWordDetector.detectionScore
+                )
+                
+                // Audio level visualizer
+                AudioLevelView(level: audioRecorder.audioLevel)
+                
+                // Score display
+                VStack(spacing: 10) {
+                    Text("Detection Score")
+                        .font(.headline)
+                        .foregroundColor(.secondary)
+                    
+                    Text(String(format: "%.3f", wakeWordDetector.detectionScore))
+                        .font(.system(size: 48, weight: .bold, design: .rounded))
+                        .foregroundColor(scoreColor)
+                }
+                
+                // Progress bar
+                ProgressView(value: wakeWordDetector.detectionScore, total: 1.0)
+                    .progressViewStyle(LinearProgressViewStyle(tint: scoreColor))
+                    .scaleEffect(y: 3)
+                    .padding(.horizontal, 40)
+                
+                Spacer()
+                
+                // Detection history
+                if !detectionHistory.isEmpty {
+                    DetectionHistoryView(events: detectionHistory)
+                }
+                
+                Spacer()
+                
+                // Control button
+                Button(action: toggleListening) {
+                    HStack {
+                        Image(systemName: audioRecorder.isRecording ? "stop.circle.fill" : "mic.circle.fill")
+                            .font(.system(size: 28))
+                        Text(audioRecorder.isRecording ? "Stop Listening" : "Start Listening")
+                            .font(.headline)
+                    }
+                    .foregroundColor(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding()
+                    .background(audioRecorder.isRecording ? Color.red : Color.blue)
+                    .cornerRadius(15)
+                }
+                .padding(.horizontal, 40)
+                
+                // Status message
+                Text(statusMessage)
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+                    .padding(.bottom)
+            }
+            .padding()
+            .navigationTitle("Wake Word Detection")
+            .navigationBarTitleDisplayMode(.inline)
         }
-        .padding()
+        .onAppear(perform: setupDetection)
+        .onChange(of: wakeWordDetector.isDetected) { newValue in
+            if newValue {
+                onWakeWordDetected()
+            }
+        }
     }
     
     
@@ -63,6 +135,7 @@ struct ContentView: View {
         audioRecorder.onAudioData = { audioData in
             do {
                 try wakeWordDetector.processAudio(audioData)
+                print("Setup finished")
             } catch {
                 print("Error processing audio: \(error)")
             }

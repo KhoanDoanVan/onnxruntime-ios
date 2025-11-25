@@ -23,14 +23,23 @@ class AudioFeatureExtractor {
     private var rawDataBuffer: [Int16] = []
     private var melspectrogramBuffer: [[Float]] = []
     private var featureBuffer: [[Float]] = []
-    private var accumulatedSamples: Int = 0
-    private var rawDataRemainder: [Int16] = []
+    public var accumulatedSamples: Int = 0
+    public var rawDataRemainder: [Int16] = []
     
     
     // Constants
     private let maxBufferLength: Int
     private let melspectrogramMaxLen: Int = 970 // 10 seconds * 97 frames/seconds
     private let featureBufferMaxLen: Int = 120
+    
+    
+    // Melspectrogram window size
+    private let windowSize: Int = 76
+    // Stride between windows
+    private let stepSize: Int = 8
+    // 80ms chunks @ 16kHz
+    private let chunkSize: Int = 1280
+    
     
     
     init(
@@ -102,7 +111,7 @@ class AudioFeatureExtractor {
         ]
         let inputData = Data(
             bytes: &floatData,
-            count:  floatData.count * MemoryLayout<Float>.size
+            count: floatData.count * MemoryLayout<Float>.size
         )
         
         
@@ -170,7 +179,7 @@ class AudioFeatureExtractor {
     // MARK: - EMBEDDINGS
     private func computeEmbedding(_ melspec: [[Float]]) throws -> [[Float]] {
         
-        guard melspec.count >= 76
+        guard melspec.count >= windowSize
         else {
             throw NSError(
                 domain: "AudioFeatureExtractor",
@@ -185,13 +194,15 @@ class AudioFeatureExtractor {
         // Create windows with stride 8
         var windows: [[[Float]]] = []
         var i = 0
-        while i <= melspec.count - 76 {
+        while i + windowSize <= melspec.count {
             let window = Array(
-                melspec[i..<i+76]
+                melspec[i..<i+windowSize]
             )
             windows.append(window)
-            i += 8
+            i += stepSize
         }
+        
+        print("windows: ", windows)
         
         
         guard !windows.isEmpty else {
@@ -209,37 +220,46 @@ class AudioFeatureExtractor {
         // SHAPE
         let shape: [NSNumber] = [
             NSNumber(value: windows.count),
-            76,
+            NSNumber(value: windowSize),
             32,
             1
         ]
-        
         
         // INPUT DATA
         let inputData = Data(
             bytes: flatData,
             count: flatData.count * MemoryLayout<Float>.size
         )
+        
+        print("inputData: ", inputData)
+        
         let inputTensor = try ORTValue(
             tensorData: NSMutableData(data: inputData),
             elementType: .float,
             shape: shape
         )
         
+        print("inputTensor: ", inputTensor)
+        
         
         // Run inference
+
+        print("Embedding model outputs:", embeddingSession.outputNames)
+
         let outputs = try embeddingSession.run(
             withInputs: [
                 "input_1": inputTensor
             ],
             outputNames: [
-                "output"
+                "conv2d_19"
             ],
             runOptions: nil
         )
         
+        print("outputs: ", outputs)
         
-        guard let outputTensor = outputs["output"],
+        
+        guard let outputTensor = outputs["conv2d_19"],
               let outputData = try? outputTensor.tensorData() as Data
         else {
             throw NSError(
@@ -250,6 +270,8 @@ class AudioFeatureExtractor {
                 ]
             )
         }
+        
+        print("Output Data: ", outputData)
         
         
         // Parse output [batch_size, 96]
@@ -274,6 +296,7 @@ class AudioFeatureExtractor {
             
         }
         
+        print("result: ", result)
         
         return result
         
@@ -295,9 +318,9 @@ class AudioFeatureExtractor {
         
         
         // Calculate quantity of samples need to handle (must be multiple numbers of 1280)
-        if accumulatedSamples + data.count >= 1280 {
+        if accumulatedSamples + data.count >= chunkSize {
             
-            let remainder = (accumulatedSamples + data.count) % 1280
+            let remainder = (accumulatedSamples + data.count) % chunkSize
             
             if remainder != 0 {
                 let evenChunks = Array(
@@ -329,7 +352,7 @@ class AudioFeatureExtractor {
         
         
         // MELSPECTROGRAM when enough samples
-        if accumulatedSamples >= 1280 && accumulatedSamples % 1280 == 0 {
+        if accumulatedSamples >= chunkSize && accumulatedSamples % chunkSize == 0 {
             
             let audioToProcess = Array(
                 rawDataBuffer.suffix(accumulatedSamples + 480) // 480 = 160 * 3
@@ -347,17 +370,25 @@ class AudioFeatureExtractor {
             }
             
             // EMBEDDINGS from new windows
-            let numChunks = accumulatedSamples / 1280
+            let numChunks = accumulatedSamples / chunkSize
+            
             for i in (0..<numChunks).reversed() {
                 
-                let idx = melspectrogramBuffer.count - 8 * i
-                if idx >= 76 {
+                let idx = melspectrogramBuffer.count - stepSize * i
+                
+                print("idx: ", idx)
+                
+                if idx >= windowSize {
                     let window = Array(
-                        melspectrogramBuffer[idx-76..<idx]
+                        melspectrogramBuffer[idx-windowSize..<idx]
                     )
-                    if let embedding = try? computeEmbedding(window) {
-                        featureBuffer.append(contentsOf: embedding)
-                    }
+                    
+                    print("window: ", window)
+                    
+                    let embedding = try computeEmbedding(window)
+                    print("Embedding: ", embedding)
+                    
+                    featureBuffer.append(contentsOf: embedding)
                 }
                 
             }
